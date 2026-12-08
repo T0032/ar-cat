@@ -31,7 +31,7 @@ Template AR แบบส่องภาพ (Image tracking) ด้วย A-Frame
 | ② | `<a-assets>` | ไฟล์โมเดล `.glb` และไฟล์เสียง |
 | ③ | `<a-gltf-model position rotation scale>` | ตำแหน่ง การหมุน ขนาดของโมเดลบนการ์ด |
 | ④ | `animation-mixer="clip: idle"` | คลิปที่เล่นวนตลอดเวลาที่เห็นการ์ด |
-| ⑤ | `tap-action="clip; sound; caption"` | สิ่งที่เกิดขึ้นเมื่อแตะ: คลิป เสียง และคำบรรยาย |
+| ⑤ | `tap-action="moves; sound; caption"` | สิ่งที่เกิดขึ้นเมื่อแตะ: แตะแต่ละครั้งได้ท่าถัดไปตาม `moves` (ชื่อคลิปใน .glb หรือท่าสำเร็จรูป `spin` `wiggle` `hop` `flip` `puff` `bow`) คำบรรยายของแต่ละท่าคั่นด้วย `\|` |
 | ⑥ | `<div id="hud" data-scan data-found>` | ข้อความแนะนำผู้ใช้ก่อนและหลังเจอการ์ด |
 | ⑦ | บล็อกคอมเมนต์ท้ายฉาก | ท้าทาย: วัตถุชิ้นที่สองที่แตะได้ |
 

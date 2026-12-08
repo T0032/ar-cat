@@ -11,56 +11,113 @@
 
   <script>
     /* ===== ส่วนนี้ไม่ต้องแก้ · component "tap-action" = สิ่งที่เกิดขึ้นเมื่อผู้ใช้แตะโมเดล =====
-       ใช้ใน HTML แบบนี้:  tap-action="clip: jump; sound: #meow; caption: ข้อความ"
-       1) เล่นคลิปแอนิเมชัน (clip) 1 รอบ แล้วกลับไปเล่นคลิปเดิม (idle)
-       2) เล่นเสียง (sound) และแสดงคำบรรยาย (caption) บนจอ สำหรับผู้ที่ปิดเสียงหรือได้ยินไม่ชัด
-       3) ถ้าโมเดลไม่มีคลิปชื่อนั้น จะเด้งขยายแทน ผู้ใช้จึงยังเห็นว่าแตะแล้ว "มีอะไรเกิดขึ้น" */
+       แบบท่าเดียว:   tap-action="clip: jump; sound: #meow; caption: ข้อความ"
+       แบบหลายท่า:   tap-action="moves: jump, spin, wiggle; sound: #meow; caption: ข้อความ1 | ข้อความ2 | ข้อความ3"
+                     แตะครั้งที่ 1 = ท่าแรก แตะครั้งต่อไป = ท่าถัดไป ครบแล้ววนกลับท่าแรก
+                     คำบรรยายคั่นด้วย | เรียงตามลำดับท่า
+       ชื่อท่า (moves) ใช้ได้ 2 แบบ
+         - ชื่อคลิปแอนิเมชันในไฟล์ .glb เช่น jump (ดูชื่อจาก ?debug) เล่น 1 รอบแล้วกลับไปท่าเดิม (idle)
+         - ท่าสำเร็จรูปที่เขียนด้วยโค้ด ใช้ได้กับทุกโมเดล:
+           spin = หมุนรอบตัว · wiggle = ส่ายตัว · hop = กระโดดดึ๋ง 2 ที · flip = ตีลังกา · puff = ตัวพองขยาย · bow = ก้มทักทาย
+       ถ้าชื่อท่าไม่ตรงกับอะไรเลย จะเด้งขยาย (puff) แทน ผู้ใช้จึงยังเห็นว่าแตะแล้ว "มีอะไรเกิดขึ้น"
+       เสียงจะสูง-ต่ำต่างกันเล็กน้อยในแต่ละท่า */
+    const BUILTIN_MOVES = {
+      // f(t) คืนค่าที่ต้องเพิ่มจากท่าปกติ t = 0 → 1 · h = ความสูงของโมเดล
+      spin:   { dur: 900,  f: (t, h, e) => ({ ry: 2 * Math.PI * e(t) }) },
+      wiggle: { dur: 1000, f: t => ({ rz: Math.sin(t * 8 * Math.PI) * 0.35 * (1 - t) }) },
+      hop:    { dur: 900,  f: (t, h) => ({ y: h * 0.35 * Math.abs(Math.sin(t * 2 * Math.PI)) }) },
+      flip:   { dur: 1000, f: (t, h, e) => ({ y: h * 0.6 * Math.sin(t * Math.PI), rx: -2 * Math.PI * e(t) }) },
+      puff:   { dur: 600,  f: t => ({ s: 1 + 0.35 * Math.sin(t * Math.PI) }) },
+      bow:    { dur: 1000, f: t => ({ rx: 0.45 * Math.sin(t * Math.PI) }) }
+    };
+    const easeInOut = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
     AFRAME.registerComponent('tap-action', {
       schema: {
-        clip:    { default: '' },      // ชื่อคลิปที่จะเล่นเมื่อแตะ เช่น jump
+        clip:    { default: '' },      // ท่าเดียว: ชื่อคลิปที่จะเล่นเมื่อแตะ เช่น jump
+        moves:   { default: '' },      // หลายท่า: ชื่อท่าคั่นด้วย , เช่น jump, spin, wiggle
         sound:   { default: '' },      // id ของ <audio> เช่น #meow
-        caption: { default: '' }       // คำบรรยายเสียง (ภาษาไทยได้ เพราะแสดงเป็น HTML)
+        caption: { default: '' }       // คำบรรยายเสียง (หลายท่าคั่นด้วย |) ภาษาไทยได้ เพราะแสดงเป็น HTML
       },
       init: function () {
         this.count = 0;
         this.model = this.el.querySelector('[gltf-model]') || this.el;
         this.clips = [];
         this.model.addEventListener('model-loaded', e => {
-          this.clips = (e.detail.model.animations || []).map(a => a.name);
-          window.LAB.modelInfo(e.detail.model, this.clips);
+          this.root = e.detail.model;                    // ราก (scene) ของโมเดล ใช้ขยับท่าสำเร็จรูป
+          this.clips = (this.root.animations || []).map(a => a.name);
+          this.base = { p: this.root.position.clone(), r: this.root.rotation.clone(), s: this.root.scale.clone() };
+          // วัดความสูงในหน่วยของโมเดลเอง (ถอดออกจากฉากชั่วคราว จึงไม่ขึ้นกับตำแหน่งการ์ดหรือ rotation)
+          const parent = this.root.parent;
+          parent.remove(this.root); this.root.updateMatrixWorld(true);
+          this.h = new THREE.Box3().setFromObject(this.root).getSize(new THREE.Vector3()).y || 1;
+          parent.add(this.root); this.root.updateMatrixWorld(true);
+          window.LAB.modelInfo(this.root, this.clips);
         });
         this.el.addEventListener('click', () => this.act());
       },
       act: function () {
-        const d = this.data, model = this.model;
+        const d = this.data;
+        const moves = (d.moves || d.clip).split(',').map(s => s.trim()).filter(Boolean);
+        const caps = d.caption.split('|').map(s => s.trim());
+        const i = moves.length ? this.count % moves.length : 0;
         this.count++;
         window.LAB.tapped(this.count);
 
         // 1) แอนิเมชัน
+        this.playMove(moves[i] || "");
+
+        // 2) เสียง (สูง-ต่ำต่างกันตามท่า) + 3) คำบรรยาย
+        if (d.sound && window.LAB.soundOn) {
+          const a = document.querySelector(d.sound);
+          if (a) {
+            a.preservesPitch = a.webkitPreservesPitch = false;
+            a.playbackRate = [1, 1.15, 0.9, 1.25, 1.05, 0.85][i % 6];
+            a.currentTime = 0; a.play().catch(() => {});
+          }
+        }
+        const cap = caps[Math.min(i, caps.length - 1)];
+        if (cap) window.LAB.caption(cap);
+      },
+      playMove: function (name) {
+        const model = this.model;
+        this.resetPose();
         const mixer = model.getAttribute('animation-mixer');
-        if (d.clip && this.clips.includes(d.clip) && mixer) {
+        if (name && this.clips.includes(name) && mixer) {
           const idle = this.idleClip || (this.idleClip = mixer.clip);
           // เริ่มคลิปใหม่จากเฟรมแรกทุกครั้ง (แตะซ้ำก็เล่นซ้ำได้)
           const mc = model.components['animation-mixer'];
-          const clip = mc.model.animations.find(a => a.name === d.clip);
+          const clip = mc.model.animations.find(a => a.name === name);
           mc.mixer.clipAction(clip, mc.model).reset();
-          model.setAttribute('animation-mixer', { clip: d.clip, loop: 'once', clampWhenFinished: false, crossFadeDuration: 0.15 });
-          model.addEventListener('animation-finished', () => {
-            model.setAttribute('animation-mixer', { clip: idle, loop: 'repeat', crossFadeDuration: 0.3 });
-          }, { once: true });
-        } else {
-          model.removeAttribute('animation__tap');
-          model.setAttribute('animation__tap', { property: 'scale', dir: 'alternate', loop: 2, dur: 160,
-            from: AFRAME.utils.coordinates.stringify(model.getAttribute('scale')), to: AFRAME.utils.coordinates.stringify(
-              Object.fromEntries(Object.entries(model.getAttribute('scale')).map(([k, v]) => [k, v * 1.2]))) });
+          if (this.onDone) model.removeEventListener('animation-finished', this.onDone);
+          this.onDone = () => model.setAttribute('animation-mixer', { clip: idle, loop: 'repeat', crossFadeDuration: 0.3 });
+          model.setAttribute('animation-mixer', { clip: name, loop: 'once', clampWhenFinished: false, crossFadeDuration: 0.15 });
+          model.addEventListener('animation-finished', this.onDone, { once: true });
+        } else if (this.root) {
+          this.move = BUILTIN_MOVES[name] || BUILTIN_MOVES.puff;
+          this.moveStart = performance.now();
         }
-
-        // 2) เสียง + 3) คำบรรยาย
-        if (d.sound && window.LAB.soundOn) {
-          const a = document.querySelector(d.sound);
-          if (a) { a.currentTime = 0; a.play().catch(() => {}); }
+      },
+      resetPose: function () {
+        this.move = null;
+        if (!this.root) return;
+        this.root.position.copy(this.base.p); this.root.rotation.copy(this.base.r); this.root.scale.copy(this.base.s);
+      },
+      tick: function () {
+        if (!this.move) return;
+        const t = Math.min(1, (performance.now() - this.moveStart) / this.move.dur);
+        const o = this.move.f(t, this.h, easeInOut), b = this.base, r = this.root;
+        // ยกตัวขึ้นจากกึ่งกลางลำตัว เพื่อให้หมุน/ตีลังการอบตัวเอง ไม่ใช่รอบเท้า
+        const lift = (o.rx || o.rz) ? this.h * 0.5 : 0;
+        r.rotation.set(b.r.x + (o.rx || 0), b.r.y + (o.ry || 0), b.r.z + (o.rz || 0));
+        r.position.copy(b.p);
+        r.position.y += (o.y || 0) * b.s.y;
+        if (lift) {  // ชดเชยจุดหมุนให้อยู่กลางตัว
+          const c = new THREE.Vector3(0, lift * b.s.y, 0);
+          r.position.add(c).sub(c.clone().applyEuler(new THREE.Euler(o.rx || 0, 0, o.rz || 0)));
         }
-        if (d.caption) window.LAB.caption(d.caption);
+        r.scale.copy(b.s).multiplyScalar(o.s || 1);
+        if (t >= 1) this.resetPose();
       }
     });
   </script>
@@ -115,8 +172,17 @@
     <!-- targetIndex: 0 = รูปแรกในไฟล์ .mind · หน่วยในนี้ "ความกว้างของการ์ด = 1" จุด 0 0 0 คือกลางการ์ด -->
     <a-entity id="target" mindar-image-target="targetIndex: 0">
 
-      <!-- ⑤ แก้ได้: สิ่งที่เกิดขึ้นเมื่อแตะ (clip = ชื่อคลิปแอนิเมชัน · sound = id เสียง · caption = คำบรรยาย) -->
-      <a-entity id="cat" tap-action="clip: jump; sound: #meow; caption: 🔊 เมี้ยว~ (แมวกระโดดหมุนตัวอย่างดีใจ)">
+      <!-- ⑤ แก้ได้: สิ่งที่เกิดขึ้นเมื่อแตะ แตะแต่ละครั้งได้ท่าถัดไป ครบแล้ววนกลับท่าแรก
+           moves = ลำดับท่า (ชื่อคลิปใน .glb หรือท่าสำเร็จรูป spin wiggle hop flip puff bow)
+           sound = id เสียง · caption = คำบรรยายของแต่ละท่า คั่นด้วย | เรียงตามลำดับ moves -->
+      <a-entity id="cat" tap-action="moves: jump, spin, wiggle, hop, flip, bow, puff; sound: #meow;
+        caption: 🔊 เมี้ยว~ (แมวกระโดดหมุนตัวอย่างดีใจ)
+               | 🔊 เมี้ยว! (แมวหมุนตัวรอบหนึ่ง)
+               | 🔊 เมี้ยว~ (แมวส่ายตัวไปมา)
+               | 🔊 เมี้ยว เมี้ยว (แมวกระโดดดึ๋ง ๆ)
+               | 🔊 เมี้ยวววว! (แมวตีลังกา)
+               | 🔊 เมี้ยว (แมวก้มหัวทักทาย)
+               | 🔊 ฟู่~ (แมวขนพองตัวโต)">
 
         <!-- ③ แก้ได้: ตำแหน่ง/การหมุน/ขนาดของโมเดล
              การ์ดตั้งหรือเปิดบนจอ → rotation="0 0 0" · การ์ดวางราบบนโต๊ะ → rotation="90 0 0" (ให้โมเดลยืนขึ้นจากการ์ด)
